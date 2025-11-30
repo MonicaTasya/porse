@@ -1,0 +1,46 @@
+# Dependency directories
+node_modules
+
+# Yarn cache directory
+.next
+.vscode
+.yarn/cache
+
+# Git files
+.git
+.gitignore
+gitmodules
+
+# CI/CD
+.gitlab-ci.yml
+.dockerignore
+Dockerfile
+docker-compose.yml
+docker-compose.prod.yml
+
+# .env
+.env
+
+# Build files
+.DS_Store
+dist
+build
+out
+2025
+npm-debug.log
+pnpm-store
+.pnpm-debug.log
+
+# Scripts - Input/Output files
+src/utils/helpers/scripts/input/
+src/utils/helpers/scripts/output/
+
+# Galeri assets
+/public/assets/galeri/pembukaan/
+/public/assets/galeri/penutupan/
+/public/assets/galeri/week-1/
+/public/assets/galeri/week-2/
+/public/assets/galeri/week-3/
+/public/assets/galeri/week-4/
+/public/assets/galeri/week-5/
+/public/assets/galeri/week-6/

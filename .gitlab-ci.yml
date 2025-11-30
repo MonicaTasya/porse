@@ -1,0 +1,173 @@
+stages:
+  - artifacs
+  - build
+  - webhook
+
+variables:
+  SUBPROJECT: "porsenigama2025"
+
+get_secure_files:
+  stage: artifacs
+  image: hub.ugm.id/infra_dti/runner:ubuntu-jammy
+  tags:
+    - putdev-runner
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "devel"'
+      changes:
+        - docker-compose.yml
+        - docker-compose.prod.yml
+        - .gitlab-ci.yml
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "devel"'
+      when: always
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes:
+        - docker-compose.yml
+        - docker-compose.prod.yml
+        - .gitlab-ci.yml
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: always
+  before_script:
+    - |
+      curl --request GET -H "JOB-TOKEN: $CI_JOB_TOKEN" "https://put.dev.ugm.ac.id/api/v4/projects/$CI_PROJECT_ID/secure_files/" --output "/tmp/secure.json";
+      cat /tmp/secure.json | jq '.[] | "\(.id),\(.name)"' | tr -d '"' > /tmp/files.txt
+    - |
+      case "$CI_COMMIT_BRANCH" in
+        main)          export FILES="porsenigama-prod.env"    ;;
+        devel)         export FILES="porsenigama-dev.env"   ;;
+        *)
+          echo "Unsupported branch '$CI_COMMIT_BRANCH'"
+          exit 1
+          ;;
+      esac
+      echo "Processing file: $FILES"
+  script:
+    - |
+      while IFS=, read -a line;
+      do set -- "${line[@]}";
+        curl --request GET --header "JOB-TOKEN: $CI_JOB_TOKEN" "https://put.dev.ugm.ac.id/api/v4/projects/$CI_PROJECT_ID/secure_files/$1/download/" --output "$2";
+      done < /tmp/files.txt
+    - mv -v $FILES .env
+    - ls -a ./
+  artifacts:
+    paths:
+      - .env
+    expire_in: 15m
+
+build_image:
+  stage: build
+  image:
+    name: hub.ugm.id/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  tags:
+    - putdev-runner
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "devel"'
+      changes:
+        - docker-compose.yml
+        - docker-compose.prod.yml
+        - .gitlab-ci.yml
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "devel"'
+      when: always
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes:
+        - docker-compose.yml
+        - docker-compose.prod.yml
+        - .gitlab-ci.yml
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: always
+  before_script:
+    - |
+      case "$CI_COMMIT_BRANCH" in
+        main) export IMAGE_TAG="stable" ;;
+        devel) export IMAGE_TAG="latest" ;;
+        *) echo "Unsupported branch $CI_COMMIT_BRANCH"; exit 1 ;;
+      esac
+      echo "Using tag: $IMAGE_TAG"
+    - echo "{\"auths\":{\"${HARBOR_HOST}\":{\"auth\":\"$(printf "%s:%s" "${HARBOR_USERNAME}" "${HARBOR_PASSWORD}" | base64 | tr -d '\n')\"}}}" > /kaniko/.docker/config.json
+  script:
+    - /kaniko/executor
+      --context "${CI_PROJECT_DIR}"
+      --dockerfile "${CI_PROJECT_DIR}/Dockerfile"
+      --destination "${HARBOR_HOST}/${HARBOR_PROJECT}/${SUBPROJECT}/${CI_PROJECT_NAME}:${IMAGE_TAG}"
+
+retag_image:
+  stage: webhook
+  image: hub.ugm.id/infra_dti/runner:ubuntu-jammy
+  tags:
+    - putdev-runner
+  needs:
+    - job: build_image
+      optional: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "devel"'
+      changes:
+        - docker-compose.yml
+        - docker-compose.prod.yml
+        - .gitlab-ci.yml
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "devel"'
+      when: always
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes:
+        - docker-compose.yml
+        - docker-compose.prod.yml
+        - .gitlab-ci.yml
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: always
+  before_script:
+    - apt update && apt install -y skopeo curl jq
+    - |
+      case "$CI_COMMIT_BRANCH" in
+        main)         export IMAGE_TAG="stable"          ;;
+        devel)        export IMAGE_TAG="latest"          ;;
+        *)
+          echo "Unsupported branch '$CI_COMMIT_BRANCH'"
+          exit 1
+          ;;
+      esac
+      echo "Using source tag: $IMAGE_TAG"
+    - |
+      echo "{
+        \"auths\": {
+          \"$HARBOR_HOST\": {
+            \"auth\": \"$(echo -n ${HARBOR_USERNAME}:${HARBOR_PASSWORD} | base64 -w0)\"
+          }
+        }
+      }" > /tmp/auth.json
+  script:
+    - skopeo copy --authfile /tmp/auth.json docker://${HARBOR_HOST}/${HARBOR_PROJECT}/${SUBPROJECT}/${CI_PROJECT_NAME}:${IMAGE_TAG} dir:./imagi
+    - skopeo copy --authfile /tmp/auth.json dir:./imagi    docker://${HARBOR_HOST}/${HARBOR_PROJECT}/${SUBPROJECT}/${CI_PROJECT_NAME}:${CI_COMMIT_SHORT_SHA}
+
+call_portainer:
+  image: hub.ugm.id/infra_dti/runner:ubuntu-jammy
+  stage: webhook
+  tags:
+    - putdev-runner
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "devel"'
+      changes:
+        - .gitlab-ci.yml
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "devel"'
+      when: always
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes:
+        - .gitlab-ci.yml
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: always
+  before_script:
+    - |
+      case "$CI_COMMIT_BRANCH" in
+        main) export PORTAINER_HOOK="{$HOOK_PROD}" ;;
+        devel) export PORTAINER_HOOK="{$HOOK_STAGING}" ;;
+        *) echo "Unsupported branch $CI_COMMIT_BRANCH"; exit 1 ;;
+      esac
+      echo "Using hook: $PORTAINER_HOOK"
+  script:
+    - curl -X POST $PORTAINER_HOOK
